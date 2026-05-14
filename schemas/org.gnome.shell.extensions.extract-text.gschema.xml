@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.extract-text" path="/org/gnome/shell/extensions/extract-text/">
+    <key name="show-indicator" type="b">
+      <default>true</default>
+      <summary>Show panel indicator</summary>
+      <description>Whether the Extract Text button appears in the top panel.</description>
+    </key>
+    <key name="ocr-shortcut" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;t']</default>
+      <summary>OCR shortcut</summary>
+      <description>Keyboard shortcut used to start screen-region selection.</description>
+    </key>
+    <key name="ocr-backend" type="s">
+      <default>'rapidocr'</default>
+      <summary>OCR backend</summary>
+      <description>OCR backend used by the helper process: rapidocr, paddleocr, or auto.</description>
+    </key>
+    <key name="language-profile" type="s">
+      <default>'en'</default>
+      <summary>OCR language profile</summary>
+      <description>Language or script profile passed to the OCR backend.</description>
+    </key>
+    <key name="output-mode" type="s">
+      <default>'clipboard'</default>
+      <summary>Output mode</summary>
+      <description>Where extracted text is written: clipboard, file, or both.</description>
+    </key>
+    <key name="save-directory" type="s">
+      <default>''</default>
+      <summary>Save directory</summary>
+      <description>Directory used for text file output. Empty means Pictures/Screenshots.</description>
+    </key>
+    <key name="preprocess-scale" type="i">
+      <default>1</default>
+      <range min="1" max="4"/>
+      <summary>Preprocess scale</summary>
+      <description>Integer image upscale factor applied before OCR. Higher values can improve small text but use more CPU and memory.</description>
+    </key>
+    <key name="min-confidence" type="d">
+      <default>0.35</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Minimum confidence</summary>
+      <description>OCR lines below this confidence are filtered when scores are available.</description>
+    </key>
+    <key name="timeout-seconds" type="i">
+      <default>30</default>
+      <range min="5" max="120"/>
+      <summary>OCR timeout</summary>
+      <description>Maximum time allowed for a single OCR helper process.</description>
+    </key>
+    <key name="show-notifications" type="b">
+      <default>true</default>
+      <summary>Show notifications</summary>
+      <description>Whether to show notifications when OCR succeeds or fails.</description>
+    </key>
+  </schema>
+</schemalist>

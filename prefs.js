@@ -1,439 +1,327 @@
-import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+import Adw from 'gi://Adw';
+import Gdk from 'gi://Gdk';
+import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
-import Gio from 'gi://Gio';
-import Gdk from 'gi://Gdk';
-import GLib from 'gi://GLib';
-import Adw from 'gi://Adw';
 
-// Import common module
-import * as Common from './common.js';
+import { ExtensionPreferences, gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
+import { BACKENDS, LANGUAGE_PROFILES, OUTPUT_MODES, SETTINGS_KEYS } from './constants.js';
 
+const genParam = (type, name, ...dflt) =>
+  GObject.ParamSpec[type](name, name, name, GObject.ParamFlags.READWRITE, ...dflt);
 
+export default class ExtractTextPreferences extends ExtensionPreferences {
+  fillPreferencesWindow(window) {
+    const settings = this.getSettings();
+    window.set_default_size(620, 680);
 
-const padding = 5;
+    const page = new Adw.PreferencesPage();
+    window.add(page);
 
-var PrefsWidget = GObject.registerClass(
-	class PrefsWidget extends Gtk.Box {
-		_init(settings, extension, window) {
-			super._init({ orientation: Gtk.Orientation.VERTICAL, spacing: 10 });
-			this.settings = settings;
-			this.extension = extension;
-			this.window = window;
-			this.builder = new Gtk.Builder();
-			this.builder.add_from_file(this.extension.dir.get_path() + '/prefs.ui');
-			const mainContainer = this.builder.get_object('main-container');
-			this.append(mainContainer);
-			const stack = this.builder.get_object('stack');
-			const stackSwitcher = this.builder.get_object('stack_switcher');
-			stackSwitcher.set_stack(stack);
-			stack.add_titled(this.builder.get_object('data'), "data", "Load Data");
-			stack.add_titled(this.builder.get_object('options'), "options", "Options");
-			stack.set_visible_child_name("options");
-			stack.set_visible_child_name("data");
-			this.scrolledWindow = this.builder.get_object('scrolled-window');
-			this.connect('realize', () => {
-				const display = Gdk.Display.get_default();
-				const monitor = display.get_monitor_at_surface(this.window.get_surface());
-				const geometry = monitor.get_geometry();
-				this.columnView.totalWidth = Math.ceil(geometry.width * 0.7);
-				this.scrolledWindow.set_size_request(this.columnView.totalWidth, -1);
-				this.window.set_default_size(-1, Math.ceil(geometry.height * .7));
-				this._computeWidthColumn(this.columnView);
-			})
-			const isIconHidden = this.builder.get_object('hide_icon');
-			const numberCols = this.builder.get_object('number_cols');
-			const fontSize = this.builder.get_object('font_size');
-			isIconHidden.set_active(this.settings.get_boolean("hide-icon"));
-			numberCols.set_value(this.settings.get_int("number-cols"));
-			fontSize.set_value(this.settings.get_int("font-size"));
-			isIconHidden.connect("toggled", () => this.settings.set_boolean("hide-icon", isIconHidden.get_active()));
-			numberCols.connect("value-changed", () => this.settings.set_int("number-cols", numberCols.get_value_as_int()));
-			fontSize.connect("value-changed", () => this.settings.set_int("font-size", fontSize.get_value_as_int()));
-			this._setupColumnView();
-		}
+    const generalGroup = new Adw.PreferencesGroup({
+      title: _('General'),
+    });
+    page.add(generalGroup);
 
-		_computeWidthColumn(columnView) {
-			const minWidthEntry = {rank: 0, app: 0, type: 0, shortcut: 0, description: 0 };
-			Common.longestEntry.rank = columnView.get_columns().get_n_items().toString();
-			const paddingEntry = 9 * padding;
-			const label = new Gtk.Label();
-			for (const key in minWidthEntry) {
-				label.set_text(Common.longestEntry[key]);
-				const layout = label.get_layout();
-				const [width,] = layout.get_pixel_size();
-				minWidthEntry[key] = width + paddingEntry;
-			}
-			let totalWidth = columnView.totalWidth;
-			const initialTotalWidth = totalWidth;
-			const widthColumns = {};
+    generalGroup.add(this._switchRow(
+      settings,
+      SETTINGS_KEYS.showIndicator,
+      _('Show top bar icon'),
+      _('Start OCR from the panel indicator.'),
+    ));
 
-			widthColumns.rank = Math.ceil(minWidthEntry.rank > paddingEntry ? minWidthEntry.rank : totalWidth / 4);
-			totalWidth -= widthColumns.rank;
-			widthColumns.shortcut = Math.ceil(minWidthEntry.shortcut > paddingEntry ? minWidthEntry.shortcut : totalWidth / 4);
-			totalWidth -= widthColumns.shortcut;
-			widthColumns.app = Math.ceil(minWidthEntry.app > paddingEntry ? minWidthEntry.app * (totalWidth > 0 ? 1 : 0.8) : (totalWidth > 0 ? totalWidth / 4 : initialTotalWidth / 8));
-			totalWidth -= widthColumns.app;
-			widthColumns.type = Math.ceil(minWidthEntry.type > paddingEntry ? minWidthEntry.type * (totalWidth > 0 ? 1 : 0.7) : (totalWidth > 0 ? totalWidth / 4 : initialTotalWidth / 8));
-			totalWidth -= widthColumns.type;
-			widthColumns.description = Math.ceil(totalWidth > paddingEntry ? Math.max(minWidthEntry.description, totalWidth) :
-				(minWidthEntry.description > 0 ? minWidthEntry.description * 0.5 : initialTotalWidth / 8));
+    generalGroup.add(this._switchRow(
+      settings,
+      SETTINGS_KEYS.showNotifications,
+      _('Show notifications'),
+      _('Notify when OCR finishes, saves, or fails.'),
+    ));
 
-			const columns = columnView.get_columns();
-			for (let i = 0; i < columns.get_n_items(); i++) {
-				const column = columns.get_item(i);
-				column.set_fixed_width(widthColumns[column.propertyName]);
-			}
-		}
+    const shortcutGroup = new Adw.PreferencesGroup({
+      title: _('Shortcut'),
+    });
+    page.add(shortcutGroup);
+    shortcutGroup.add(new ShortcutSettingWidget(
+      settings,
+      SETTINGS_KEYS.shortcut,
+      _('Start region selection'),
+      _('Press Backspace to clear the shortcut.'),
+    ));
 
-		_writeShortcutsJson(listStore) {
-			const existingShortcuts = new Set();
-			Common.longestEntry = { app: '', type: '', shortcut: '', description: '' };
-			const _listStore = new Gio.ListStore({ item_type: Common.RowModel });
-			const skippedItems = [];
-			for (let i = 0; i < listStore.get_n_items(); i++) {
-				const row = listStore.get_item(i);
-				const NameApp = Common.Formatters.formatText(row.app);
-				const NameType = Common.Formatters.formatText(row.type);
-				const formattedShortcut = Common.Formatters.formatShortcut(row.shortcut);
-				const formattedDescription = Common.Formatters.formatText(row.description);
-				const skipReasons = [];
-				if (!NameApp) skipReasons.push('Empty app name');
-				if (!NameType) skipReasons.push('Empty type name');
-				if (existingShortcuts.has(formattedShortcut)) skipReasons.push('Duplicate shortcut');
-				const skipMsg = skipReasons.join(", ");
-				if (skipMsg) {
-					skippedItems.push(`{app: "${row.app}", type: "${row.type}", shortcut: "${row.shortcut}", description: "${row.description}"} - Reason: ${skipMsg}.`);
-				} else {
-					const newItem = new Common.RowModel({
-						app: NameApp,
-						type: NameType,
-						shortcut: formattedShortcut,
-						description: formattedDescription
-					});
-					_listStore.append(newItem);
-					Common.updateLongestEntry(NameApp, NameType, formattedShortcut, formattedDescription);
-					//To check for duplicates, we can use a Set to store existing shortcuts
-					//existingShortcuts.add(formattedShortcut);
-				}
-			}
-			_listStore.sort(Common.compareRows);
-			listStore = _listStore;
-			try {
-				const appsMap = new Map();
-				for (let i = 0; i < listStore.get_n_items(); i++) {
-					const rowModel = listStore.get_item(i);
-					if (!appsMap.has(rowModel.app)) appsMap.set(rowModel.app, new Map());
-					const typesMap = appsMap.get(rowModel.app);
-					if (!typesMap.has(rowModel.type)) typesMap.set(rowModel.type, []);
-					typesMap.get(rowModel.type).push({ key: rowModel.shortcut, description: rowModel.description });
-				}
-				const jsonData = [];
-				const sortedApps = Array.from(appsMap.keys()).sort();
-				sortedApps.forEach(app => {
-					const typesMap = appsMap.get(app);
-					const types = [];
-					const sortedTypes = Array.from(typesMap.keys()).sort();
-					sortedTypes.forEach(type => types.push({ name: type, shortcuts: typesMap.get(type) }));
-					jsonData.push({ name: app, types: types });
-				});
-				const jsonString = JSON.stringify(jsonData, null, 2);
-				const file = Gio.File.new_for_path(Common.shortcutssFilePath);
-				const outputStream = file.replace(null, false, Gio.FileCreateFlags.NONE, null);
-				const data = new TextEncoder().encode(jsonString);
-				outputStream.write_all(data, null);
-				outputStream.close(null);
-				log(`Successfully wrote ${listStore.get_n_items()} items to ${Common.shortcutssFilePath}.`);
-			} catch (error) {
-				logError(error, `Error writing to JSON file: ${Common.shortcutssFilePath}`);
-			}
-			return skippedItems;
-		}
+    const ocrGroup = new Adw.PreferencesGroup({
+      title: _('OCR'),
+    });
+    page.add(ocrGroup);
 
-		_showSkippedItemsDialog(skippedItems, mainWindow) {
-			if (skippedItems.length === 0) return;
-			const messageText = `${skippedItems.length} item were not added:\n\n ${skippedItems.map((str, rk) => `${rk + 1}. ${str}`).join("\n\n")}`;
-			const dialog = new Gtk.Dialog({ transient_for: mainWindow, modal: true, title: "Skipped Items" });
-			dialog.add_button("_Close", Gtk.ResponseType.CLOSE);
-			const textView = new Gtk.TextView({ hexpand: true, vexpand: true, margin_top: 12, margin_bottom: 12, margin_start: 12, margin_end: 12 });
-			textView.get_buffer().set_text(messageText, -1);
-			const scrolledWindow = new Gtk.ScrolledWindow({ min_content_height: 200, min_content_width: 800 });
-			scrolledWindow.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC);
-			scrolledWindow.set_child(textView);
-			dialog.get_content_area().append(scrolledWindow);
-			dialog.connect("response", (dialog, _) => {
-				dialog.destroy();
-				mainWindow.present();
-			});
-			dialog.show();
-		}
+    ocrGroup.add(this._comboRow(
+      settings,
+      SETTINGS_KEYS.backend,
+      _('Backend'),
+      _('RapidOCR uses PaddleOCR models through ONNX Runtime and is the lightweight default.'),
+      BACKENDS,
+    ));
 
-		_countShortcutOccurrences(listStore, shortcut) {
-			let count = 0;
-			for (let i = 0, len = listStore.get_n_items(); i < len; i++) {
-				if (listStore.get_item(i).shortcut === shortcut) {
-					if (count > 0) return 2;
-					count++;
-				}
-			}
-			return count;
-		}
+    ocrGroup.add(this._comboRow(
+      settings,
+      SETTINGS_KEYS.languageProfile,
+      _('Language profile'),
+      _('Choose the script/language model loaded by the helper process.'),
+      LANGUAGE_PROFILES,
+    ));
 
-		async _setupColumnView() {
-			this.columnView = this.builder.get_object('items-treeview');
-			this.columnView.set_reorderable(false);
-			const listStore = new Gio.ListStore({ item_type: Common.RowModel });
-			await Common.loadListStore(listStore);
-			const filterListModel = new Gtk.FilterListModel({ model: listStore });
-			const filter = new Gtk.CustomFilter();
-			const filterCondition = { app: '', type: '', shortcut: '' };
-			filter.set_filter_func((_) => true);
-			filterListModel.set_filter(filter);
-			const sortModel = new Gtk.SortListModel({ model: filterListModel, sorter: null });
-			const selectionModel = new Gtk.MultiSelection({ model: sortModel });
-			this.columnView.set_model(selectionModel);
-			const _updateFilter = () => {
-				filter.set_filter_func((row) => {
-					const appMatches = row['app'].toLowerCase().includes(filterCondition.app);
-					const typeMatches = row['type'].toLowerCase().includes(filterCondition.type);
-					const shortcutMatches = row['shortcut'].toLowerCase().includes(filterCondition.shortcut);
-					return appMatches && typeMatches && shortcutMatches;
-				});
-				filter.changed(Gtk.FilterChange.DIFFERENT);
-			}
-			const _createColumn = (title, propertyName, isRankingCol =false) => {
-				const column = new Gtk.ColumnViewColumn({
-					title: title,
-					expand: false,
-					resizable: true,
-				});
-				column.propertyName = propertyName;
-				column.sortAscending = null;
-				const factory = new Gtk.SignalListItemFactory();
-				const cssProvider = new Gtk.CssProvider();
-				const cssData = ` entry { padding: ${padding}px; } `;
-				cssProvider.load_from_data(cssData, cssData.length);			
-				factory.connect('setup', (_, listItem) => {
-					const entry = new Gtk.Entry({ hexpand: true, placeholder_text: `Enter ${propertyName}...`, editable: !isRankingCol});
-					entry.get_style_context().add_provider(cssProvider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
-					entry.isWarned=false;
-					listItem.set_child(entry);
-				});
-				factory.connect('bind', (_, listItem) => {
-					const entry = listItem.get_child();
-					const position = listItem.get_position();
-					if (isRankingCol) {
-						entry.set_text((position + 1).toString());
-					} else {
-						const row = listItem.get_item();
-						entry.set_text(row[propertyName] || '');
-						entry.connect('changed', () => {
-							setTimeout(() => {
-								const currentText = entry.get_text();
-								if (currentText !== row[propertyName]) {
-									const formatFunction = propertyName === 'app' || propertyName === 'type' ? Common.Formatters.formatText
-														: propertyName === 'shortcut' ? Common.Formatters.formatShortcut : Common.Formatters.formatText;
-									const formattedText = formatFunction(currentText);
-									entry.set_text(formattedText);
-									entry.set_position(formattedText.length);
-									if (propertyName === 'shortcut') {
-										const isDuplicate = formattedText && this._countShortcutOccurrences(listStore, formattedText) > 0;
-										const parent = entry.get_parent()?.get_parent();
-										if (isDuplicate) parent?.get_style_context()?.add_class("duplicate-entry");
-										else parent?.get_style_context()?.remove_class("duplicate-entry");
-										parent?.set_tooltip_text(isDuplicate ? 'This shortcut key combination has already been used!' : null);
-										entry.isWarned = isDuplicate;
-										entry.queue_draw();
-									}
-									row[propertyName] = formattedText;
-								}else if(entry.isWarned && propertyName === 'shortcut' && this._countShortcutOccurrences(listStore, currentText) ===1) {
-									entry.get_parent()?.get_parent()?.get_style_context()?.remove_class("duplicate-entry");
-									entry.get_parent()?.get_parent()?.set_tooltip_text(null);
-									entry.isWarned=false;
-									entry.queue_draw();
-								}
-							}, 800);
-						});
-					}
-					const focusController = new Gtk.EventControllerFocus();
-					entry.add_controller(focusController);
-					focusController.connect('enter', () => {
-						const position = listItem.get_position();
-						if (position !== -1) selectionModel.select_item(position, true);
-					});
-				});
-				column.set_factory(factory);
-				if (!isRankingCol) {
-					const sorter = new Gtk.CustomSorter();
-					sorter.set_sort_func((a, b) => {
-						const aValue = a[propertyName]?.toLowerCase() || '';
-						const bValue = b[propertyName]?.toLowerCase() || '';
-						return aValue.localeCompare(bValue) * (column.sortAscending ? -1 : 1);
-					});
-					column.set_sorter(sorter);
-				}
-				return column;
-			}
-			this.columnView.append_column(_createColumn('#', 'rank', true));
-			this.columnView.append_column(_createColumn('App', 'app'));
-			this.columnView.append_column(_createColumn('Type', 'type'));
-			this.columnView.append_column(_createColumn('Shortcut', 'shortcut'));
-			this.columnView.append_column(_createColumn('Description', 'description'));
-			this.columnView.queue_draw();
-			const gesture = new Gtk.GestureClick();
-			gesture.set_button(1);
-			gesture.connect('pressed', (_, _n_press, x, y) => {
-				if (y > 30) return;
-				const columns = this.columnView.get_columns();
-				if (x<columns.get_item(0).get_fixed_width()) return;
-				const nItems = columns.get_n_items();
-				let i = 1;
-				let cumulativeWidth= columns.get_item(0).get_fixed_width() + columns.get_item(1).get_fixed_width();
-				while (i < nItems && cumulativeWidth < x) {
-					i++;
-					cumulativeWidth+= columns.get_item(i).get_fixed_width();
-				}
-				const clickedColumn = columns.get_item(i);
-				sortModel.set_sorter(clickedColumn.get_sorter());
-				clickedColumn.sortAscending = !clickedColumn.sortAscending;
-			});
-			this.columnView.add_controller(gesture);
-			const searchApp = this.builder.get_object('search_app');
-			searchApp.connect('changed', () => {
-				filterCondition.app = searchApp.text.trim();
-				_updateFilter();
-			});
-			const searchType = this.builder.get_object('search_type');
-			searchType.connect('changed', () => {
-				filterCondition.type = searchType.text.trim();
-				_updateFilter();
-			});
-			const searchShortcut = this.builder.get_object('search_shortcut');
-			searchShortcut.connect('changed', () => {
-				filterCondition.shortcut = searchShortcut.text.trim();
-				_updateFilter();
-			});
-			function getSelectedIndices() {
-				const selection = [];
-				const selectedItems = selectionModel.get_selection();
-				for (let i = 0; i < selectedItems.get_size(); i++) selection.push(selectedItems.get_nth(i));
-				return selection;
-			}			
-			const addButton = this.builder.get_object('add_button');
-			const saveButton = this.builder.get_object('save_button');
-			const deleteButton = this.builder.get_object('delete_button');
-			addButton.connect('clicked', () => {
-				const selectedIndices = getSelectedIndices();
-				const nItems = listStore.get_n_items();
-				const insertionIndex = (selectedIndices.length === 0) ? nItems : (Math.max(...selectedIndices) + 1);
-				listStore.insert(insertionIndex, new Common.RowModel({ app: "", type: "", shortcut: "", description: "" }));
-				const adjustment = this.scrolledWindow.get_vadjustment();
-				const rowHeight = adjustment.get_upper() / (nItems + 1);
-				const targetPosition = insertionIndex * rowHeight - adjustment.get_page_size() / 2;
-				adjustment.set_value(Math.min(targetPosition, adjustment.get_upper() - adjustment.get_page_size()));
-				selectionModel.select_item(insertionIndex, true);
-			});
-			saveButton.connect('clicked', () => {
-				const resWrite=this._writeShortcutsJson(listStore);
-				this._showSkippedItemsDialog(resWrite, this.window);
-				this._computeWidthColumn(this.columnView);
-			});
-			deleteButton.connect('clicked', () => {
-				const selectedIndices = getSelectedIndices().sort((a, b) => a - b);
-				const uniqueIndices = [...new Set(selectedIndices)];
-				listStore.freeze_notify();
-				const newList = [];
-				for (let i = 0; i < listStore.get_n_items(); i++) {
-					if (!uniqueIndices.includes(i)) {
-						newList.push(listStore.get_item(i));
-					}
-				}
-				listStore.splice(0, listStore.get_n_items(), newList);			
-				listStore.thaw_notify();
-			});
-			const loadData = this.builder.get_object('data_load_button');
-			loadData.connect('clicked', () => {
-				const fileChooser = new Gtk.FileChooserDialog({
-					title: "Read Json File",
-					action: Gtk.FileChooserAction.OPEN,
-					modal: true,
-					transient_for: this.window
-				});
-				fileChooser.add_button("_Cancel", Gtk.ResponseType.CANCEL);
-				fileChooser.add_button("_Open", Gtk.ResponseType.ACCEPT);
-				const jsonFilter = new Gtk.FileFilter();
-				jsonFilter.add_mime_type("application/json");
-				jsonFilter.add_pattern("*.json");
-				fileChooser.set_filter(jsonFilter);
-				fileChooser.connect("response", async (_, responseId) => {
-					if (responseId === Gtk.ResponseType.ACCEPT) {
-						const result = await Common.loadListStore(listStore, fileChooser.get_file());
-						if (typeof result === "string") {
-							const warningDialog = new Gtk.MessageDialog({
-								transient_for: fileChooser,
-								modal: true,
-								use_markup: true,
-								buttons: Gtk.ButtonsType.OK,
-								message_type: Gtk.MessageType.WARNING,
-								text: "Invalid file selected!",
-								secondary_text: `\nError: ${result}.\n\nPlease ensure that your JSON matches the structure specified in the README file located in the extension directory.`
-							});
-							warningDialog.connect("response", () => {
-								warningDialog.destroy();
-								fileChooser.present();
-							});
-							warningDialog.show();
-						} else {
-							fileChooser.close();
-							fileChooser.destroy();
-							this._computeWidthColumn(this.columnView);
-							if (Array.isArray(result)) this._showSkippedItemsDialog(result, this.window);
-						}
-					} else if (responseId === Gtk.ResponseType.CANCEL) {
-						fileChooser.close();
-						fileChooser.destroy();
-					}
-				});
-				fileChooser.show();
-			});
-			this.columnView.set_show_column_separators(true);
-		}
-	});
+    ocrGroup.add(this._spinRow(
+      settings,
+      SETTINGS_KEYS.preprocessScale,
+      _('Preprocess scale'),
+      _('Upscale the selected image before OCR. Higher values can improve tiny text but cost more CPU/RAM.'),
+      1,
+      4,
+      1,
+      0,
+      'int',
+    ));
 
-// Modern GNOME Shell extension preferences using class-based approach
-export default class ShortcutsPopupPreferences extends ExtensionPreferences {
-	fillPreferencesWindow(window) {
-		// Initialize common module with extension info
-		Common.initCommon(this);
+    ocrGroup.add(this._spinRow(
+      settings,
+      SETTINGS_KEYS.minConfidence,
+      _('Minimum confidence'),
+      _('Ignore OCR lines below this score when the backend returns confidence values.'),
+      0,
+      1,
+      0.05,
+      2,
+      'double',
+    ));
 
-		// Cleanup on window close
-		window.connect('close-request', () => {
-			Common.uninit();
-		});
+    ocrGroup.add(this._spinRow(
+      settings,
+      SETTINGS_KEYS.timeoutSeconds,
+      _('Timeout'),
+      _('Stop OCR if a helper process runs too long.'),
+      5,
+      120,
+      5,
+      0,
+      'int',
+    ));
 
-		// Get settings
-		const settings = this.getSettings();
+    const outputGroup = new Adw.PreferencesGroup({
+      title: _('Output'),
+    });
+    page.add(outputGroup);
 
-		// Load CSS styles
-		const styleProvider = new Gtk.CssProvider();
-		styleProvider.load_from_path(this.dir.get_path() + '/style.css');
-		Gtk.StyleContext.add_provider_for_display(
-			Gdk.Display.get_default(),
-			styleProvider,
-			Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-		);
+    outputGroup.add(this._comboRow(
+      settings,
+      SETTINGS_KEYS.outputMode,
+      _('Send text to'),
+      _('Copy to clipboard, save to a text file, or do both.'),
+      OUTPUT_MODES,
+    ));
 
-		// Create preferences widget
-		const prefsWidget = new PrefsWidget(settings, this, window);
+    outputGroup.add(this._entryRow(
+      settings,
+      SETTINGS_KEYS.saveDirectory,
+      _('Save directory'),
+      _('Empty uses Pictures/Screenshots. Relative paths are resolved from your home folder.'),
+      _('Pictures/Screenshots'),
+    ));
+  }
 
-		// Create an AdwPreferencesPage and add our custom widget
-		const page = new Adw.PreferencesPage();
-		const group = new Adw.PreferencesGroup();
-		group.add(prefsWidget);
-		page.add(group);
+  _switchRow(settings, key, title, subtitle) {
+    const row = new Adw.ActionRow({ title, subtitle });
+    const toggle = new Gtk.Switch({
+      active: settings.get_boolean(key),
+      halign: Gtk.Align.END,
+      valign: Gtk.Align.CENTER,
+    });
+    settings.bind(key, toggle, 'active', Gio.SettingsBindFlags.DEFAULT);
+    row.add_suffix(toggle);
+    row.activatable_widget = toggle;
+    return row;
+  }
 
-		// Add page to window
-		window.add(page);
-	}
+  _comboRow(settings, key, title, subtitle, options) {
+    const model = new Gtk.StringList();
+    for (const option of options)
+      model.append(option.label);
+
+    const row = new Adw.ComboRow({ title, subtitle, model });
+    const currentValue = settings.get_string(key);
+    const selected = options.findIndex(option => option.id === currentValue);
+    row.selected = selected >= 0 ? selected : 0;
+
+    row.connect('notify::selected', () => {
+      const option = options[row.selected] ?? options[0];
+      settings.set_string(key, option.id);
+    });
+
+    return row;
+  }
+
+  _spinRow(settings, key, title, subtitle, lower, upper, step, digits, type) {
+    const adjustment = new Gtk.Adjustment({
+      lower,
+      upper,
+      step_increment: step,
+      page_increment: step,
+      value: type === 'int' ? settings.get_int(key) : settings.get_double(key),
+    });
+
+    const spin = new Gtk.SpinButton({
+      adjustment,
+      digits,
+      numeric: true,
+      valign: Gtk.Align.CENTER,
+    });
+
+    spin.connect('value-changed', () => {
+      if (type === 'int')
+        settings.set_int(key, spin.get_value_as_int());
+      else
+        settings.set_double(key, spin.get_value());
+    });
+
+    const row = new Adw.ActionRow({ title, subtitle });
+    row.add_suffix(spin);
+    row.activatable_widget = spin;
+    return row;
+  }
+
+  _entryRow(settings, key, title, subtitle, placeholder) {
+    const row = new Adw.ActionRow({ title, subtitle });
+    const entry = new Gtk.Entry({
+      text: settings.get_string(key),
+      placeholder_text: placeholder,
+      valign: Gtk.Align.CENTER,
+      hexpand: true,
+    });
+
+    entry.connect('changed', () => settings.set_string(key, entry.get_text()));
+    row.add_suffix(entry);
+    row.activatable_widget = entry;
+    return row;
+  }
+}
+
+class ShortcutSettingWidget extends Adw.ActionRow {
+  static {
+    GObject.registerClass({
+      Properties: {
+        shortcut: genParam('string', 'shortcut', ''),
+      },
+      Signals: {
+        changed: { param_types: [GObject.TYPE_STRING] },
+      },
+    }, this);
+  }
+
+  constructor(settings, key, label, sublabel) {
+    super({
+      title: label,
+      subtitle: sublabel,
+      activatable: true,
+    });
+
+    this._settings = settings;
+    this._key = key;
+    this._description = sublabel;
+
+    const box = new Gtk.Box({
+      orientation: Gtk.Orientation.HORIZONTAL,
+      halign: Gtk.Align.CENTER,
+      spacing: 6,
+    });
+
+    this.shortLabel = new Gtk.ShortcutLabel({
+      disabled_text: _('New accelerator...'),
+      valign: Gtk.Align.CENTER,
+    });
+    box.append(this.shortLabel);
+    this.add_suffix(box);
+
+    this.connect('activated', this._onActivated.bind(this));
+    this.bind_property('shortcut', this.shortLabel, 'accelerator', GObject.BindingFlags.DEFAULT);
+    [this.shortcut] = this._settings.get_strv(this._key);
+  }
+
+  _onActivated(widget) {
+    const controller = new Gtk.EventControllerKey();
+    const content = new Adw.StatusPage({
+      title: _('New accelerator...'),
+      description: this._description,
+      icon_name: 'preferences-desktop-keyboard-shortcuts-symbolic',
+    });
+
+    this._editor = new Adw.Window({
+      modal: true,
+      hide_on_close: true,
+      transient_for: widget.get_root(),
+      width_request: 480,
+      height_request: 320,
+      content,
+    });
+
+    this._editor.add_controller(controller);
+    controller.connect('key-pressed', this._onKeyPressed.bind(this));
+    this._editor.present();
+  }
+
+  _onKeyPressed(_widget, keyval, keycode, state) {
+    let mask = state & Gtk.accelerator_get_default_mod_mask();
+    mask &= ~Gdk.ModifierType.LOCK_MASK;
+
+    if (!mask && keyval === Gdk.KEY_Escape) {
+      this._editor.close();
+      return Gdk.EVENT_STOP;
+    }
+
+    if (keyval === Gdk.KEY_BackSpace) {
+      this._saveShortcut();
+      return Gdk.EVENT_STOP;
+    }
+
+    if (!this._isValidBinding(mask, keycode, keyval) || !Gtk.accelerator_valid(keyval, mask))
+      return Gdk.EVENT_STOP;
+
+    this._saveShortcut(keyval, keycode, mask);
+    return Gdk.EVENT_STOP;
+  }
+
+  _saveShortcut(keyval = 0, keycode = 0, mask = 0) {
+    this.shortcut = keyval && keycode
+      ? Gtk.accelerator_name_with_keycode(null, keyval, keycode, mask)
+      : '';
+
+    this.emit('changed', this.shortcut);
+    this._settings.set_strv(this._key, this.shortcut ? [this.shortcut] : []);
+    this._editor?.destroy();
+  }
+
+  _isValidBinding(mask, keycode, keyval) {
+    if (mask === 0)
+      return false;
+
+    if (mask === Gdk.ModifierType.SHIFT_MASK && keycode !== 0) {
+      const isLetter = keyval >= Gdk.KEY_a && keyval <= Gdk.KEY_z;
+      const isNumber = keyval >= Gdk.KEY_0 && keyval <= Gdk.KEY_9;
+      if (isLetter || isNumber || keyval === Gdk.KEY_space)
+        return false;
+    }
+
+    return ![
+      Gdk.KEY_Home,
+      Gdk.KEY_Left,
+      Gdk.KEY_Up,
+      Gdk.KEY_Right,
+      Gdk.KEY_Down,
+      Gdk.KEY_Page_Up,
+      Gdk.KEY_Page_Down,
+      Gdk.KEY_End,
+      Gdk.KEY_Tab,
+      Gdk.KEY_KP_Enter,
+      Gdk.KEY_Return,
+      Gdk.KEY_Mode_switch,
+    ].includes(keyval);
+  }
 }

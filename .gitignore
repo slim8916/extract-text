@@ -1,0 +1,28 @@
+# Python/runtime files
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# OCR model/runtime caches
+models/
+*.onnx
+*.pdmodel
+*.pdiparams
+*.pdiparams.info
+
+# GNOME generated/package files
+schemas/gschemas.compiled
+*.shell-extension.zip
+dist/
+
+# Logs and local test output
+*.log
+*.tmp
+
+# Editor/OS files
+.DS_Store
+Thumbs.db
+*~
+.vscode/
+.idea/
